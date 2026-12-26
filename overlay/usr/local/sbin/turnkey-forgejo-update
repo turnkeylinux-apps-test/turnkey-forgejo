@@ -1,0 +1,105 @@
+#!/bin/bash
+# Update Forgejo from the project's own releases, after checking the signature.
+#
+#   turnkey-forgejo-update --check    show the installed and the available version
+#   turnkey-forgejo-update            latest release of the installed series
+#   turnkey-forgejo-update 19.0.1     that version, also of a newer series: read
+#                                     its release notes first
+#
+# Program, configuration and database are saved in /var/backups/forgejo and put
+# back if the new version does not start. The repositories are not copied: back
+# them up on your own.
+set -euo pipefail
+
+BIN=/usr/local/bin/forgejo
+CONF=/etc/forgejo/app.ini
+KEY=/usr/local/share/turnkey-forgejo/forgejo-key.asc
+FINGERPRINT=EB114F5E6C0DC2BCDD183550A4B61A2DC5923710
+API=https://codeberg.org/api/v1/repos/forgejo/forgejo/releases
+URL=https://codeberg.org/forgejo/forgejo/releases/download
+
+die() { echo "Error: $*" >&2; exit 1; }
+[ "$(id -u)" = 0 ] || die "run it as root"
+[ $# -le 1 ] || die "too many arguments"
+case ${1:-} in
+    -h|--help) sed -n '2,/^set /{/^set /d;s/^# \?//;p}' "$0"; exit ;;
+    ''|--check) want= ;;
+    *) want=${1#v}; [[ $want =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "wrong version: $1" ;;
+esac
+
+current=$($BIN --version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+[ -n "$current" ] || die "installed version unknown"
+if [ -z "$want" ]; then
+    want=$(for page in 1 2 3; do curl -fsS --retry 3 -m 60 "$API?draft=false&pre-release=false&limit=50&page=$page"; done \
+        | python3 -c '
+import json, re, sys
+text, series, found = sys.stdin.read(), sys.argv[1], []
+decoder = json.JSONDecoder()
+while text.strip():
+    releases, end = decoder.raw_decode(text.lstrip())
+    text = text.lstrip()[end:]
+    for r in releases:
+        m = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", r["tag_name"])
+        if m and m[1] == series and not r["prerelease"]:
+            found.append(tuple(map(int, m.groups())))
+print(".".join(map(str, max(found))) if found else "")' "${current%%.*}")
+    [ -n "$want" ] || die "no release found for the series ${current%%.*}"
+fi
+echo "Installed: $current"
+echo "Available: $want"
+[ "${1:-}" != --check ] || exit 0
+[ "$want" != "$current" ] || { echo "Nothing to do."; exit 0; }
+[ "$(printf '%s\n' "$current" "$want" | sort -V | tail -1)" = "$want" ] \
+    || die "going back to an older version is not possible"
+
+WORK=$(mktemp -d /var/tmp/forgejo-update.XXXXXX)
+trap 'rm -rf "$WORK"' EXIT
+FILE=forgejo-$want-linux-amd64.xz
+curl -fL --retry 3 -o "$WORK/$FILE" "$URL/v$want/$FILE"
+curl -fsSL --retry 3 -o "$WORK/$FILE.asc" "$URL/v$want/$FILE.asc"
+
+export GNUPGHOME=$WORK/gnupg
+mkdir -m 700 "$GNUPGHOME"
+gpg --batch --quiet --import "$KEY"
+# the signing keys change every year: the main one, checked below, does not
+curl -fsS -m 30 "https://keys.openpgp.org/vks/v1/by-fingerprint/$FINGERPRINT" \
+    | gpg --batch --quiet --import || echo "Key server not available: using the saved key."
+gpg --batch --quiet --status-fd 3 --verify "$WORK/$FILE.asc" "$WORK/$FILE" 3>"$WORK/status" \
+    || die "wrong signature: nothing was changed"
+grep -qE "^\[GNUPG:\] VALIDSIG .* $FINGERPRINT\$" "$WORK/status" \
+    || die "signature of an unknown key: nothing was changed"
+xz -d "$WORK/$FILE"
+NEW=$WORK/${FILE%.xz}
+chmod 755 "$NEW"
+"$NEW" --version | grep -qF "$want" || die "the file is not version $want"
+
+started() {
+    for _ in $(seq 120); do
+        curl -fsS -m 5 -o /dev/null http://127.0.0.1:3000/api/healthz 2>/dev/null && return
+        sleep 1
+    done
+    return 1
+}
+
+BACKUP=/var/backups/forgejo/$(date +%Y%m%d-%H%M%S)-$current
+mkdir -p /var/backups/forgejo
+chmod 700 /var/backups/forgejo
+mkdir "$BACKUP"
+systemctl stop forgejo.service
+trap 'rm -rf "$WORK"; systemctl start forgejo.service' EXIT
+cp -a $BIN $CONF "$BACKUP/"
+mariadb-dump --single-transaction --add-drop-database --databases forgejo | gzip >"$BACKUP/forgejo.sql.gz"
+install -o root -g root -m 755 "$NEW" $BIN.new
+mv $BIN.new $BIN
+systemctl start forgejo.service
+if started; then
+    echo "Forgejo $want is running. Saved before the update: $BACKUP"
+else
+    echo "Forgejo $want does not start: putting $current back" >&2
+    systemctl stop forgejo.service
+    cp -a "$BACKUP/forgejo" $BIN
+    zcat "$BACKUP/forgejo.sql.gz" | mysql
+    systemctl start forgejo.service
+    started || die "$current does not start either: see journalctl -u forgejo"
+    die "update failed, $current is running again: see journalctl -u forgejo"
+fi

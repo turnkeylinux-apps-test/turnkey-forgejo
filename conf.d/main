@@ -1,0 +1,58 @@
+#!/bin/bash -ex
+
+DB=forgejo
+CONF=/etc/forgejo/app.ini
+DATA=/var/lib/forgejo
+DB_PASS=$(mcookie)
+
+# Git over SSH uses the OpenSSH of the system, with this account
+adduser --system --group --shell /bin/bash --gecos 'Git Version Control' \
+    --disabled-password --home /home/git git
+install -d -o git -g git -m 700 /home/git/.ssh
+
+# program, configuration and templates cannot be changed by the service
+install -d -o git -g git -m 750 $DATA $DATA/data
+chown -R root:root $DATA/custom
+find $DATA/custom -type d -exec chmod 755 {} +
+find $DATA/custom -type f -exec chmod 644 {} +
+chown -R root:git /etc/forgejo
+chmod 750 /etc/forgejo
+chmod 640 $CONF
+
+run() { runuser -u git -- env HOME=/home/git USER=git FORGEJO_WORK_DIR=$DATA forgejo --config $CONF "$@"; }
+
+# temporary secrets: every installation makes its own at first boot
+set +x
+sed -i "s|^PASSWD = .*|PASSWD = $DB_PASS|" $CONF
+for item in INTERNAL_TOKEN JWT_SECRET LFS_JWT_SECRET SECRET_KEY; do
+    sed -i "s|^$item = .*|$item = $(forgejo generate secret $item)|" $CONF
+done
+set -x
+! grep -q '@SECRET@' $CONF
+
+service mysql start
+set +x
+mysql --batch <<EOF
+CREATE DATABASE $DB CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
+CREATE USER '$DB'@'localhost' IDENTIFIED BY '$DB_PASS';
+GRANT ALL PRIVILEGES ON $DB.* TO '$DB'@'localhost';
+FLUSH PRIVILEGES;
+EOF
+set -x
+run migrate
+# 'admin' is a reserved name
+run admin user create --admin --username forgejo --email admin@example.com \
+    --random-password --must-change-password=false >/dev/null
+[ "$(mysql -N -B $DB -e 'SELECT name FROM user WHERE is_admin')" = forgejo ]
+service mysql stop
+
+# no private key of this build in the image
+[ -z "$(find $DATA /home/git -name '*.pem' -o -name 'id_*')" ]
+rm -rf $DATA/log $DATA/data/log /home/git/.gitconfig
+
+rm -f /etc/nginx/sites-enabled/default
+ln -s /etc/nginx/sites-available/forgejo /etc/nginx/sites-enabled/forgejo
+nginx -t
+
+systemctl enable nginx.service
+systemctl enable forgejo.service

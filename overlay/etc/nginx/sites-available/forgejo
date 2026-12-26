@@ -1,0 +1,44 @@
+# WebSocket: keep the upgrade headers only when requested
+map $http_upgrade $connection_upgrade {
+	default upgrade;
+	'' '';
+}
+
+server {
+	listen 80 default_server;
+	listen [::]:80 default_server;
+	server_name _;
+
+	return 301 https://$host$request_uri;
+}
+
+server {
+	listen 443 ssl default_server;
+	listen [::]:443 ssl default_server;
+	include /etc/nginx/snippets/ssl.conf;
+	server_name _;
+
+	# behind another reverse proxy: put its address here to see the visitors' own
+	#set_real_ip_from 192.168.1.10;
+	#real_ip_header X-Forwarded-For;
+
+	access_log /var/log/nginx/forgejo.access.log;
+	error_log /var/log/nginx/forgejo.error.log;
+
+	# large pushes and packages
+	client_max_body_size 0;
+
+	location / {
+		proxy_pass http://127.0.0.1:3000;
+		proxy_http_version 1.1;
+		proxy_set_header Host $host;
+		proxy_set_header Upgrade $http_upgrade;
+		proxy_set_header Connection $connection_upgrade;
+		proxy_set_header X-Real-IP $remote_addr;
+		proxy_set_header X-Forwarded-For $remote_addr;
+		proxy_set_header X-Forwarded-Proto https;
+		proxy_buffering off;
+		proxy_request_buffering off;
+		proxy_read_timeout 10m;
+	}
+}

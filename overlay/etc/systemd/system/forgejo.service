@@ -1,0 +1,18 @@
+[Unit]
+Description=Forgejo (Beyond coding. We forge.)
+Documentation=https://forgejo.org/docs/v15.0/admin/
+Wants=mariadb.service
+After=network.target mariadb.service
+
+[Service]
+Type=simple
+User=git
+Group=git
+WorkingDirectory=/var/lib/forgejo
+Environment=USER=git HOME=/home/git FORGEJO_WORK_DIR=/var/lib/forgejo
+ExecStart=/usr/local/bin/forgejo web --config /etc/forgejo/app.ini
+Restart=always
+RestartSec=2s
+
+[Install]
+WantedBy=multi-user.target

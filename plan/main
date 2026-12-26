@@ -1,0 +1,15 @@
+#include <turnkey/base>
+#include <turnkey/mysql>
+
+default-mysql-server
+webmin-mysql
+nginx
+
+git
+git-lfs
+python3-docutils /* reStructuredText files */
+gpg
+
+xz-utils
+
+fonts-noto-color-emoji

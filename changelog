@@ -1,0 +1,22 @@
+turnkey-forgejo-19.1.1 (1) turnkey; urgency=low
+
+  * First release.
+
+  * Forgejo 15.0.15 LTS (supported until July 2027) from the binary of the
+    project, signature and checksum verified, on TurnKey Core 19.1.1.
+
+  * MariaDB, nginx with the TurnKey certificate, Git over HTTPS and SSH, Git LFS.
+
+  * Registration closed: accounts are created by the administrator.
+
+  * New secrets and database password at first boot.
+
+  * turnkey-forgejo-update: supervised updates within the installed series, with
+    signature check, backup and return to the previous version.
+
+  * reStructuredText files are shown without file inclusion and raw HTML.
+
+  * Note: Please refer to turnkey-core's changelog for changes common to all
+    appliances. Here we only describe changes specific to this appliance.
+
+ -- Daniele Lolli (UncleDan) <github@uncledan.it>  Sat, 26 Dec 2026 13:00:00 +0100

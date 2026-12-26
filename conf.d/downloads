@@ -1,0 +1,28 @@
+#!/bin/bash -ex
+# Forgejo LTS from the project's own releases: signature and checksum verified
+
+VERSION=15.0.15
+SHA256=413dd9f21c0c528c7904f892c8b996def58f17ae538396a3717fbbc2899d6c80
+
+SRC=/usr/local/src
+KEY=/usr/local/share/turnkey-forgejo/forgejo-key.asc
+FINGERPRINT=EB114F5E6C0DC2BCDD183550A4B61A2DC5923710
+FILE=forgejo-$VERSION-linux-amd64.xz
+URL=https://codeberg.org/forgejo/forgejo/releases/download/v$VERSION
+
+[ -z "$FAB_HTTP_PROXY" ] || PROXY="--proxy $FAB_HTTP_PROXY"
+cd $SRC
+curl -fL --retry 3 $PROXY -O "$URL/$FILE" -O "$URL/$FILE.asc"
+
+echo "$SHA256  $FILE" | sha256sum --check --strict
+GNUPGHOME=$(mktemp -d); export GNUPGHOME
+gpg --batch --import $KEY
+gpg --batch --status-fd 1 --verify "$FILE.asc" "$FILE" >status
+# the last field is the main key: the signing ones change every year
+grep -qE "^\[GNUPG:\] VALIDSIG .* $FINGERPRINT\$" status
+gpgconf --kill all || true
+rm -rf "$GNUPGHOME" status "$FILE.asc"
+
+xz -d "$FILE"
+install -o root -g root -m 755 "${FILE%.xz}" /usr/local/bin/forgejo
+rm "${FILE%.xz}"
