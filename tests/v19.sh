@@ -75,7 +75,8 @@ cmp big.bin "$work/b/big.bin" || fail "LFS"
 [ "$(code "$base/forgejo/$repo")" = 404 ] || fail "private repository visible"
 # a page of the repository must not show files of the server
 sha=$(git rev-parse HEAD)
-api "$base/forgejo/$repo/src/commit/$sha/README.rst" >"$work/page.html" || fail "page of the file"
+api -X PATCH --data '{"private":false}' "$base/api/v1/repos/forgejo/$repo" >/dev/null
+web -f "$base/forgejo/$repo/src/commit/$sha/README.rst" >"$work/page.html" || fail "page of the file"
 api --data "$(python3 -c 'import json; print(json.dumps({"Text": open("README.rst").read(), "Mode": "file", "FilePath": "README.rst"}))')" \
     "$base/api/v1/markup" >"$work/markup.html" || fail "markup"
 grep -q '<em>word</em>' "$work/markup.html" || fail "reStructuredText not shown"
